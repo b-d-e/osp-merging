@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite the paper below."
 title: "OSP Merging: reference implementation"
 license: MIT
-repository-code: "https://github.com/b-d-e/output-space-merging"
+repository-code: "https://github.com/b-d-e/osp-merging"
 authors:
   - family-names: Evans
   - family-names: Etheridge
