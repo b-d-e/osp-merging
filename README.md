@@ -3,7 +3,12 @@
 Reference implementation of OSP Merging from [*Model Merging by Output Space Projection* (Evans, Etheridge, Roberts, Tanner; 2026)](https://arxiv.org/pdf/2605.29101).
 
 <p align="center">
-  <img src="docs/osp_merging.gif" alt="Output-Space Projection (OSP) model merging overview" width="100%">
+  <a href="docs/osp_merging.gif#gh-dark-mode-only">
+    <img src="docs/osp_merging.gif#gh-dark-mode-only" alt="Output-Space Projection (OSP) model merging overview" width="100%">
+  </a>
+  <a href="docs/osp_merging_light.gif#gh-light-mode-only">
+    <img src="docs/osp_merging_light.gif#gh-light-mode-only" alt="Output-Space Projection (OSP) model merging overview" width="100%">
+  </a>
 </p>
 
 <!-- OSP merges $K$ experts fine-tuned from one pretrained model. At each merge site (a linear map $W_\ell$) the merged
@@ -84,7 +89,7 @@ $K=3$).
 
 ### 1. CLIP ViT-B/32
 
-$K=4$: CIFAR-10, STL-10, Imagenette and EuroSAT 
+$K=4$: CIFAR-10, STL-10, Imagenette, and EuroSAT 
 
 ```bash
 uv sync --extra vit

@@ -2,16 +2,22 @@
 # requires-python = ">=3.11"
 # dependencies = ["manim>=0.19", "numpy"]
 # ///
-"""Generate the OSP Merging hero animation (MP4 + palette-optimised GIF).
+"""Generate light and dark OSP Merging animations (MP4 + palette-optimised GIF).
+
+Requires ffmpeg, LaTeX and dvisvgm on PATH. The dark assets keep their original
+osp_merging filenames; light assets use the osp_merging_light suffix.
 
 Usage:
-    uv run docs/make_animation.py
+    uv run docs/make_animation.py                 # both themes
+    uv run docs/make_animation.py --theme light   # just one theme
 """
 
 from __future__ import annotations
 
+import argparse
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -47,27 +53,78 @@ from manim import (
 )
 from manim.utils.color import ManimColor
 
-# Clean, minimal dark palette
-BG_HEX = "#0B1120"
-SURFACE_HEX = "#131C31"
-TRACK_HEX = "#1E293B"
-BORDER_HEX = "#283548"
-MUTED_HEX = "#94A3B8"
-DIM_HEX = "#475569"
-TEXT_HEX = "#F8FAFC"
-EXPERT_TICK_HEX = "#E2E8F0"
+# Theme palettes include every surface, matrix cell and accent.
+PALETTES = {
+    "dark": {
+        "BG_HEX": "#0B1120",
+        "SURFACE_HEX": "#131C31",
+        "TRACK_HEX": "#1E293B",
+        "BORDER_HEX": "#283548",
+        "MUTED_HEX": "#94A3B8",
+        "DIM_HEX": "#475569",
+        "TEXT_HEX": "#F8FAFC",
+        "EXPERT_TICK_HEX": "#E2E8F0",
+        "CYAN_HEX": "#22D3EE",
+        "SKY_HEX": "#38BDF8",
+        "EMERALD_HEX": "#10B981",
+        "GREEN_LIGHT_HEX": "#34D399",
+        "CORAL_HEX": "#F97316",
+        "VIOLET_HEX": "#A78BFA",
+        "ROSE_HEX": "#FB7185",
+        "AMBER_HEX": "#F59E0B",
+        "GOLD_HEX": "#FBBF24",
+        "NEG_HEX": "#64748B",
+        "ZERO_HEX": "#182236",
+        "CELL_BORDER_HEX": "#334155",
+        "MASK_LOW_HEX": "#162033",
+        "MERGE_BLOCK_HEX": "#0F2937",
+        "MERGE_SITE_HEX": "#164E63",
+        "PLANE_HEX": "#122238",
+        "PLANE_BORDER_HEX": "#334E68",
+        "GRID_HEX": "#1E3A5F",
+    },
+    "light": {
+        "BG_HEX": "#FFFFFF",
+        "SURFACE_HEX": "#F6F8FA",
+        "TRACK_HEX": "#E2E8F0",
+        "BORDER_HEX": "#CBD5E1",
+        "MUTED_HEX": "#475569",
+        "DIM_HEX": "#64748B",
+        "TEXT_HEX": "#1F2328",
+        "EXPERT_TICK_HEX": "#334155",
+        "CYAN_HEX": "#087E8B",
+        "SKY_HEX": "#0369A1",
+        "EMERALD_HEX": "#047857",
+        "GREEN_LIGHT_HEX": "#047857",
+        "CORAL_HEX": "#C2410C",
+        "VIOLET_HEX": "#7C3AED",
+        "ROSE_HEX": "#BE3455",
+        "AMBER_HEX": "#A65C00",
+        "GOLD_HEX": "#996000",
+        "NEG_HEX": "#64748B",
+        "ZERO_HEX": "#F1F5F9",
+        "CELL_BORDER_HEX": "#CBD5E1",
+        "MASK_LOW_HEX": "#F1F5F9",
+        "MERGE_BLOCK_HEX": "#EAF4FA",
+        "MERGE_SITE_HEX": "#CDECF3",
+        "PLANE_HEX": "#E6F0FA",
+        "PLANE_BORDER_HEX": "#94AFC8",
+        "GRID_HEX": "#BDD0E3",
+    },
+}
 
-CYAN_HEX = "#22D3EE"
-SKY_HEX = "#38BDF8"
-EMERALD_HEX = "#10B981"
-GREEN_LIGHT_HEX = "#34D399"
-CORAL_HEX = "#F97316"
-VIOLET_HEX = "#A78BFA"
-ROSE_HEX = "#FB7185"
-AMBER_HEX = "#F59E0B"
-GOLD_HEX = "#FBBF24"
 
-TASK_COLORS = [CORAL_HEX, SKY_HEX, VIOLET_HEX]
+COLORS: dict[str, str] = {}
+TASK_COLORS: list[str] = []
+
+
+def set_theme(theme: str) -> None:
+    """Select a complete palette before constructing any scene objects."""
+    COLORS.update(PALETTES[theme])
+    TASK_COLORS[:] = [COLORS["CORAL_HEX"], COLORS["SKY_HEX"], COLORS["VIOLET_HEX"]]
+
+
+set_theme("dark")
 
 # 4x4 schematic weight updates for experts 1, 2, ..., K:
 # Opposing rows cancel under 1/K Soup and global-scalar Task Arithmetic,
@@ -110,7 +167,7 @@ def surrounding_frame(
     mob: VGroup | MathTex | Text,
     pad_x: float = 0.08,
     pad_y: float = 0.08,
-    stroke_hex: str = "#475569",
+    stroke_hex: str | None = None,
     stroke_opacity: float = 0.9,
     fill_hex: str | None = None,
     fill_opacity: float = 0.0,
@@ -121,10 +178,10 @@ def surrounding_frame(
         corner_radius=corner_radius,
         width=mob.width + 2 * pad_x,
         height=mob.height + 2 * pad_y,
-        stroke_color=stroke_hex,
+        stroke_color=stroke_hex or COLORS["DIM_HEX"],
         stroke_width=1.3,
         stroke_opacity=stroke_opacity,
-        fill_color=fill_hex or BG_HEX,
+        fill_color=fill_hex or COLORS["BG_HEX"],
         fill_opacity=fill_opacity,
     )
     frame.move_to(mob.get_center())
@@ -134,7 +191,7 @@ def surrounding_frame(
 def build_heatmap(
     values: np.ndarray,
     pos_hex: str,
-    neg_hex: str = "#64748B",
+    neg_hex: str | None = None,
     cell_w: float = 0.165,
     cell_h: float = 0.165,
     gap: float = 0.022,
@@ -143,8 +200,8 @@ def build_heatmap(
     rows, cols = values.shape
     cells = VGroup()
     pos_col = ManimColor(pos_hex)
-    neg_col = ManimColor(neg_hex)
-    zero_col = ManimColor("#182236")
+    neg_col = ManimColor(neg_hex or COLORS["NEG_HEX"])
+    zero_col = ManimColor(COLORS["ZERO_HEX"])
 
     for r in range(rows):
         for c in range(cols):
@@ -157,7 +214,7 @@ def build_heatmap(
                 height=cell_h,
                 fill_color=fill,
                 fill_opacity=0.98,
-                stroke_color="#334155",
+                stroke_color=COLORS["CELL_BORDER_HEX"],
                 stroke_width=0.65,
             )
             x = (c - (cols - 1) / 2) * (cell_w + gap)
@@ -165,7 +222,7 @@ def build_heatmap(
             rect.move_to([x, y, 0])
             cells.add(rect)
 
-    border = surrounding_frame(cells, pad_x=0.055, pad_y=0.055, stroke_hex="#64748B")
+    border = surrounding_frame(cells, pad_x=0.055, pad_y=0.055, stroke_hex=COLORS["NEG_HEX"])
     return VGroup(border, cells)
 
 
@@ -180,7 +237,7 @@ def build_mask_strip(
     rows = len(weights)
     cells = VGroup()
     hi_col = ManimColor(accent_hex)
-    lo_col = ManimColor("#162033")
+    lo_col = ManimColor(COLORS["MASK_LOW_HEX"])
 
     for r in range(rows):
         w = float(np.clip(weights[r], 0.0, 1.0))
@@ -191,7 +248,7 @@ def build_mask_strip(
             height=cell_h,
             fill_color=fill,
             fill_opacity=0.98,
-            stroke_color=accent_hex if w > 0.5 else "#334155",
+            stroke_color=accent_hex if w > 0.5 else COLORS["CELL_BORDER_HEX"],
             stroke_width=1.15 if w > 0.5 else 0.65,
         )
         y = ((rows - 1) / 2 - r) * (cell_h + gap)
@@ -212,7 +269,7 @@ class OSPMergingHero(Scene):
     """Unified borderless animation: Architecture -> [Matrices + Output Projection | Live 8-Task Bars]."""
 
     def construct(self) -> None:
-        self.camera.background_color = BG_HEX
+        self.camera.background_color = COLORS["BG_HEX"]
 
         # ==================================================================
         # SCENE 1: Network Architecture (~4.8s)
@@ -221,7 +278,7 @@ class OSPMergingHero(Scene):
         self.play(FadeIn(arch_group, shift=0.12 * UP), run_time=0.95)
         self.play(
             LaggedStart(*arch_pulses, lag_ratio=0.18),
-            highlight_site.animate.set_stroke(CYAN_HEX, width=3.4),
+            highlight_site.animate.set_stroke(COLORS["CYAN_HEX"], width=3.4),
             run_time=1.35,
         )
         self.wait(1.3)
@@ -232,8 +289,8 @@ class OSPMergingHero(Scene):
         #   Bottom-Left: 2D Calibration Output Space Projection
         #   Right Half:  Live 8-Task + Average Benchmark Bars
         # ==================================================================
-        v_div = Line([-0.12, -3.45, 0], [-0.12, 3.45, 0], stroke_color=BORDER_HEX, stroke_width=1.2)
-        h_div = Line([-6.55, 0.42, 0], [-0.42, 0.42, 0], stroke_color=BORDER_HEX, stroke_width=1.2)
+        v_div = Line([-0.12, -3.45, 0], [-0.12, 3.45, 0], stroke_color=COLORS["BORDER_HEX"], stroke_width=1.2)
+        h_div = Line([-6.55, 0.42, 0], [-0.42, 0.42, 0], stroke_color=COLORS["BORDER_HEX"], stroke_width=1.2)
 
         # --- Top-Left: Horizontal [Expert 1] [Expert 2] ... [Expert K] -> [Merged] ---
         xs = [-6.02, -4.70, -3.12]
@@ -245,19 +302,19 @@ class OSPMergingHero(Scene):
 
         for k in range(3):
             hm = build_heatmap(EXPERT_MATRICES[k], pos_hex=TASK_COLORS[k])
-            ms = build_mask_strip(soup_w, accent_hex=ROSE_HEX)
+            ms = build_mask_strip(soup_w, accent_hex=COLORS["ROSE_HEX"])
             VGroup(ms, hm).arrange(RIGHT, buff=0.05).move_to([xs[k], 1.70, 0])
 
             lbl = MathTex(rf"\delta_\ell^{{({k_labels[k]})}}", font_size=21, color=TASK_COLORS[k]).next_to(
                 hm, UP, buff=0.10
             )
-            m_lbl = MathTex(r"\tfrac{1}{K}", font_size=16, color=ROSE_HEX).next_to(ms, UP, buff=0.10)
+            m_lbl = MathTex(r"\tfrac{1}{K}", font_size=16, color=COLORS["ROSE_HEX"]).next_to(ms, UP, buff=0.10)
 
             masks.add(ms)
             mask_lbls.add(m_lbl)
             expert_groups.add(VGroup(lbl, hm))
 
-        dots_between = MathTex(r"\cdots", font_size=24, color=MUTED_HEX).move_to([-3.91, 1.70, 0])
+        dots_between = MathTex(r"\cdots", font_size=24, color=COLORS["MUTED_HEX"]).move_to([-3.91, 1.70, 0])
         expert_groups.add(dots_between)
 
         # Bottom-Left Output Space static plane & Right Half static benchmark tracks
@@ -294,8 +351,8 @@ class OSPMergingHero(Scene):
         # ------------------------------------------------------------------
         soup_eq = self._make_eq_pill(
             r"\text{Soup:}\;\; \frac{1}{K}\sum_{k=1}^{K} \delta_\ell^{(k)}",
-            ROSE_HEX,
-            ROSE_HEX,
+            COLORS["ROSE_HEX"],
+            COLORS["ROSE_HEX"],
         )
         merge_arrow = Arrow(
             [-2.48, 1.70, 0],
@@ -305,20 +362,20 @@ class OSPMergingHero(Scene):
             tip_length=0.17,
             max_tip_length_to_length_ratio=0.9,
             max_stroke_width_to_length_ratio=20.0,
-            color=ROSE_HEX,
+            color=COLORS["ROSE_HEX"],
         )
         soup_vals = sum(EXPERT_MATRICES) / 3.0
         merged_hm = build_heatmap(
             soup_vals,
-            pos_hex=ROSE_HEX,
-            neg_hex="#64748B",
+            pos_hex=COLORS["ROSE_HEX"],
+            neg_hex=COLORS["NEG_HEX"],
             cell_w=0.20,
             cell_h=0.20,
             gap=0.025,
         ).move_to([-1.14, 1.70, 0])
-        merged_lbl = Text("Merged", font_size=14, color=MUTED_HEX).next_to(merged_hm, UP, buff=0.10)
+        merged_lbl = Text("Merged", font_size=14, color=COLORS["MUTED_HEX"]).next_to(merged_hm, UP, buff=0.10)
 
-        soup_note = Text("Opposing rows cancel out", font_size=15, color=ROSE_HEX).move_to([-3.55, 0.78, 0])
+        soup_note = Text("Opposing rows cancel out", font_size=15, color=COLORS["ROSE_HEX"]).move_to([-3.55, 0.78, 0])
 
         # 1. Merge matrices in Top-Left
         self.play(
@@ -352,18 +409,18 @@ class OSPMergingHero(Scene):
         ta_lambda = 0.62
         ta_w = np.full(4, ta_lambda)
         ta_masks = VGroup(
-            *[build_mask_strip(ta_w, accent_hex=AMBER_HEX).move_to(masks[k].get_center()) for k in range(3)]
+            *[build_mask_strip(ta_w, accent_hex=COLORS["AMBER_HEX"]).move_to(masks[k].get_center()) for k in range(3)]
         )
         ta_mask_lbls = VGroup(
             *[
-                MathTex(r"\lambda^\star", font_size=17, color=GOLD_HEX).move_to(mask_lbls[k].get_center())
+                MathTex(r"\lambda^\star", font_size=17, color=COLORS["GOLD_HEX"]).move_to(mask_lbls[k].get_center())
                 for k in range(3)
             ]
         )
         ta_eq = self._make_eq_pill(
             r"\text{Task Arithmetic:}\;\; \lambda^\star \sum_{k=1}^{K} \delta_\ell^{(k)}",
-            GOLD_HEX,
-            AMBER_HEX,
+            COLORS["GOLD_HEX"],
+            COLORS["AMBER_HEX"],
         )
         merge_arrow_ta = Arrow(
             [-2.48, 1.70, 0],
@@ -373,12 +430,12 @@ class OSPMergingHero(Scene):
             tip_length=0.17,
             max_tip_length_to_length_ratio=0.9,
             max_stroke_width_to_length_ratio=20.0,
-            color=GOLD_HEX,
+            color=COLORS["GOLD_HEX"],
         )
         merged_hm_ta = build_heatmap(
             ta_lambda * sum(EXPERT_MATRICES),
-            pos_hex=GOLD_HEX,
-            neg_hex="#64748B",
+            pos_hex=COLORS["GOLD_HEX"],
+            neg_hex=COLORS["NEG_HEX"],
             cell_w=0.20,
             cell_h=0.20,
             gap=0.025,
@@ -386,7 +443,7 @@ class OSPMergingHero(Scene):
         ta_note = MathTex(
             r"\text{Global scalar }\lambda^\star\text{ — row conflicts remain}",
             font_size=18,
-            color=GOLD_HEX,
+            color=COLORS["GOLD_HEX"],
         ).move_to([-3.55, 0.78, 0])
 
         # 1. Update matrices in Top-Left
@@ -436,7 +493,7 @@ class OSPMergingHero(Scene):
         )
         osp_mask_lbls = VGroup(
             *[
-                MathTex(rf"d_{{{k_labels[k]}}}^\star", font_size=17, color=CYAN_HEX).move_to(
+                MathTex(rf"d_{{{k_labels[k]}}}^\star", font_size=17, color=COLORS["CYAN_HEX"]).move_to(
                     ta_mask_lbls[k].get_center()
                 )
                 for k in range(3)
@@ -444,8 +501,8 @@ class OSPMergingHero(Scene):
         )
         osp_eq = self._make_eq_pill(
             r"\text{OSP:}\;\; \sum_{k=1}^{K} \operatorname{diag}(d_k^\star)\,\delta_\ell^{(k)}",
-            CYAN_HEX,
-            CYAN_HEX,
+            COLORS["CYAN_HEX"],
+            COLORS["CYAN_HEX"],
         )
         merge_arrow_osp = Arrow(
             [-2.48, 1.70, 0],
@@ -455,13 +512,13 @@ class OSPMergingHero(Scene):
             tip_length=0.17,
             max_tip_length_to_length_ratio=0.9,
             max_stroke_width_to_length_ratio=20.0,
-            color=CYAN_HEX,
+            color=COLORS["CYAN_HEX"],
         )
         osp_vals = sum(np.diag(OSP_ROW_MASKS[k]) @ EXPERT_MATRICES[k] for k in range(3))
         merged_hm_osp = build_heatmap(
             osp_vals,
-            pos_hex=CYAN_HEX,
-            neg_hex=VIOLET_HEX,
+            pos_hex=COLORS["CYAN_HEX"],
+            neg_hex=COLORS["VIOLET_HEX"],
             cell_w=0.20,
             cell_h=0.20,
             gap=0.025,
@@ -469,7 +526,7 @@ class OSPMergingHero(Scene):
         osp_note = MathTex(
             r"\text{Per-row weights }d^\star\text{ preserve active task rows}",
             font_size=18,
-            color=GREEN_LIGHT_HEX,
+            color=COLORS["GREEN_LIGHT_HEX"],
         ).move_to([-3.55, 0.78, 0])
 
         # 1. Update matrices & row masks in Top-Left
@@ -545,11 +602,11 @@ class OSPMergingHero(Scene):
     # Builders
     # ----------------------------------------------------------------------
     def _make_tick(self, x: float, y: float, half_h: float, hex_col: str, width: float) -> VGroup:
-        """Crisp vertical reference tick with subtle dark halo so it stays sharp at GIF resolution."""
+        """Crisp vertical reference tick with contrasting halo so it stays sharp at GIF resolution."""
         halo = Line(
             [x, y - half_h, 0],
             [x, y + half_h, 0],
-            stroke_color=BG_HEX,
+            stroke_color=COLORS["BG_HEX"],
             stroke_width=width + 2.2,
             stroke_opacity=0.85,
         )
@@ -571,7 +628,7 @@ class OSPMergingHero(Scene):
             pad_y=0.09,
             stroke_hex=border_hex,
             stroke_opacity=0.65,
-            fill_hex=SURFACE_HEX,
+            fill_hex=COLORS["SURFACE_HEX"],
             fill_opacity=0.96,
         )
         return VGroup(bg, tex)
@@ -581,19 +638,19 @@ class OSPMergingHero(Scene):
         headline = MathTex(
             r"K \text{ fine-tuned experts } ",
             font_size=27,
-            color=TEXT_HEX,
+            color=COLORS["TEXT_HEX"],
         ).move_to([0.0, 2.15, 0])
 
         inp = RoundedRectangle(
             corner_radius=0.12,
             width=1.20,
             height=0.95,
-            fill_color=SURFACE_HEX,
+            fill_color=COLORS["SURFACE_HEX"],
             fill_opacity=0.95,
-            stroke_color=MUTED_HEX,
+            stroke_color=COLORS["MUTED_HEX"],
             stroke_width=1.5,
         ).move_to([-4.95, 0.05, 0])
-        inp_lbl = MathTex(r"x", font_size=30, color=TEXT_HEX).move_to(inp)
+        inp_lbl = MathTex(r"x", font_size=30, color=COLORS["TEXT_HEX"]).move_to(inp)
 
         frozen = VGroup()
         for idx, x_pos in enumerate([-3.10, -1.90]):
@@ -601,15 +658,17 @@ class OSPMergingHero(Scene):
                 corner_radius=0.12,
                 width=0.92,
                 height=1.65,
-                fill_color=SURFACE_HEX,
+                fill_color=COLORS["SURFACE_HEX"],
                 fill_opacity=0.95,
-                stroke_color=DIM_HEX,
+                stroke_color=COLORS["DIM_HEX"],
                 stroke_width=1.5,
             ).move_to([x_pos, 0.05, 0])
-            lbl = Text("L1" if idx == 0 else "···", font_size=16, color=MUTED_HEX).move_to(blk)
+            lbl = Text("L1" if idx == 0 else "···", font_size=16, color=COLORS["MUTED_HEX"]).move_to(blk)
             frozen.add(VGroup(blk, lbl))
 
-        frozen_sub = MathTex(r"\text{Frozen }\theta_0", font_size=21, color=MUTED_HEX).move_to([-2.50, -1.25, 0])
+        frozen_sub = MathTex(r"\text{Frozen }\theta_0", font_size=21, color=COLORS["MUTED_HEX"]).move_to(
+            [-2.50, -1.25, 0]
+        )
 
         merge_blocks = VGroup()
         highlight_site = None
@@ -618,37 +677,39 @@ class OSPMergingHero(Scene):
                 corner_radius=0.12,
                 width=1.02,
                 height=1.95,
-                fill_color="#0F2937",
+                fill_color=COLORS["MERGE_BLOCK_HEX"],
                 fill_opacity=0.95,
-                stroke_color=SKY_HEX,
+                stroke_color=COLORS["SKY_HEX"],
                 stroke_width=1.8,
             ).move_to([x_pos, 0.05, 0])
             site = RoundedRectangle(
                 corner_radius=0.08,
                 width=0.76,
                 height=0.70,
-                fill_color="#164E63",
+                fill_color=COLORS["MERGE_SITE_HEX"],
                 fill_opacity=0.95,
-                stroke_color=CYAN_HEX,
+                stroke_color=COLORS["CYAN_HEX"],
                 stroke_width=1.7,
             ).move_to([x_pos, -0.10, 0])
-            w_lbl = MathTex(r"W_\ell", font_size=22, color=TEXT_HEX).move_to(site)
+            w_lbl = MathTex(r"W_\ell", font_size=22, color=COLORS["TEXT_HEX"]).move_to(site)
             if idx == 2:
                 highlight_site = site
             merge_blocks.add(VGroup(outer, site, w_lbl))
 
-        merge_sub = MathTex(r"\text{Merge Sites }W_\ell", font_size=22, color=CYAN_HEX).move_to([1.15, -1.28, 0])
+        merge_sub = MathTex(r"\text{Merge Sites }W_\ell", font_size=22, color=COLORS["CYAN_HEX"]).move_to(
+            [1.15, -1.28, 0]
+        )
 
         out = RoundedRectangle(
             corner_radius=0.12,
             width=1.65,
             height=1.15,
-            fill_color=SURFACE_HEX,
+            fill_color=COLORS["SURFACE_HEX"],
             fill_opacity=0.95,
-            stroke_color=EMERALD_HEX,
+            stroke_color=COLORS["EMERALD_HEX"],
             stroke_width=1.7,
         ).move_to([4.70, 0.05, 0])
-        out_lbl = MathTex(r"f(x;\theta)", font_size=26, color=TEXT_HEX).move_to(out)
+        out_lbl = MathTex(r"f(x;\theta)", font_size=26, color=COLORS["TEXT_HEX"]).move_to(out)
 
         arrows = VGroup(
             Arrow(
@@ -658,7 +719,7 @@ class OSPMergingHero(Scene):
                 stroke_width=2.2,
                 tip_length=0.18,
                 max_tip_length_to_length_ratio=0.9,
-                color=MUTED_HEX,
+                color=COLORS["MUTED_HEX"],
             ),
             Arrow(
                 [-1.40, 0.05, 0],
@@ -667,7 +728,7 @@ class OSPMergingHero(Scene):
                 stroke_width=2.2,
                 tip_length=0.18,
                 max_tip_length_to_length_ratio=0.9,
-                color=MUTED_HEX,
+                color=COLORS["MUTED_HEX"],
             ),
             Arrow(
                 [3.00, 0.05, 0],
@@ -676,7 +737,7 @@ class OSPMergingHero(Scene):
                 stroke_width=2.2,
                 tip_length=0.18,
                 max_tip_length_to_length_ratio=0.9,
-                color=MUTED_HEX,
+                color=COLORS["MUTED_HEX"],
             ),
         )
 
@@ -698,7 +759,9 @@ class OSPMergingHero(Scene):
 
     def _build_output_space(self) -> tuple[VGroup, VGroup, VGroup, VGroup]:
         """Bottom-Left 2D subspace plane S in Calibration Output Space."""
-        hdr = Text("Calibration Output Space", font_size=17, color=TEXT_HEX, weight="BOLD").move_to([-3.55, 0.06, 0])
+        hdr = Text("Calibration Output Space", font_size=17, color=COLORS["TEXT_HEX"], weight="BOLD").move_to(
+            [-3.55, 0.06, 0]
+        )
 
         plane_center = np.array([-3.58, -2.02, 0.0])
         e1 = np.array([1.95, 0.34, 0.0])
@@ -714,19 +777,19 @@ class OSPMergingHero(Scene):
             c10,
             c11,
             c01,
-            fill_color="#122238",
+            fill_color=COLORS["PLANE_HEX"],
             fill_opacity=0.72,
-            stroke_color="#334E68",
+            stroke_color=COLORS["PLANE_BORDER_HEX"],
             stroke_width=1.7,
         )
         grid_lines = VGroup(
-            Line(plane_center - e1, plane_center + e1, stroke_color="#1E3A5F", stroke_width=1.0),
-            Line(plane_center - e2, plane_center + e2, stroke_color="#1E3A5F", stroke_width=1.0),
+            Line(plane_center - e1, plane_center + e1, stroke_color=COLORS["GRID_HEX"], stroke_width=1.0),
+            Line(plane_center - e2, plane_center + e2, stroke_color=COLORS["GRID_HEX"], stroke_width=1.0),
         )
         plane_lbl = MathTex(
             r"\mathcal{S} = \{\mathbf{f}_0 + \mathbf{A}d\}",
             font_size=17,
-            color=SKY_HEX,
+            color=COLORS["SKY_HEX"],
         ).move_to(c11 + np.array([-0.48, -0.36, 0.0]))
 
         base_pt = plane_center - 0.64 * e1 + 0.02 * e2
@@ -737,16 +800,16 @@ class OSPMergingHero(Scene):
         proj_pt = plane_center + 0.38 * e1 - 0.25 * e2
         target_pt = proj_pt + np.array([0.0, 1.50, 0.0])
 
-        base_dot = Dot(base_pt, radius=0.065, color=MUTED_HEX)
-        base_lbl = MathTex(r"\text{Base }\mathbf{f}_0", font_size=17, color=MUTED_HEX).move_to(
+        base_dot = Dot(base_pt, radius=0.065, color=COLORS["MUTED_HEX"])
+        base_lbl = MathTex(r"\text{Base }\mathbf{f}_0", font_size=17, color=COLORS["MUTED_HEX"]).move_to(
             base_pt + np.array([0.04, 0.28, 0.0])
         )
 
-        target_dot = Dot(target_pt, radius=0.08, color=EXPERT_TICK_HEX)
-        target_ring = Circle(radius=0.14, stroke_color=EXPERT_TICK_HEX, stroke_width=1.6).move_to(target_pt)
-        target_lbl = MathTex(r"\text{Expert outputs }\mathbf{y}", font_size=18, color=EXPERT_TICK_HEX).next_to(
-            target_ring, LEFT, buff=0.14
-        )
+        target_dot = Dot(target_pt, radius=0.08, color=COLORS["EXPERT_TICK_HEX"])
+        target_ring = Circle(radius=0.14, stroke_color=COLORS["EXPERT_TICK_HEX"], stroke_width=1.6).move_to(target_pt)
+        target_lbl = MathTex(
+            r"\text{Expert outputs }\mathbf{y}", font_size=18, color=COLORS["EXPERT_TICK_HEX"]
+        ).next_to(target_ring, LEFT, buff=0.14)
 
         static_grp = VGroup(
             hdr,
@@ -769,12 +832,12 @@ class OSPMergingHero(Scene):
             tip_length=0.17,
             max_tip_length_to_length_ratio=0.9,
             max_stroke_width_to_length_ratio=20.0,
-            color=ROSE_HEX,
+            color=COLORS["ROSE_HEX"],
         )
-        soup_dot = Dot(soup_pt, radius=0.06, color=ROSE_HEX)
-        soup_lbl = Text("Soup", font_size=13, color=ROSE_HEX).move_to(soup_pt + np.array([-0.04, -0.25, 0.0]))
-        soup_err = DashedLine(soup_pt, target_pt, dash_length=0.08, stroke_color=ROSE_HEX, stroke_width=1.9)
-        soup_err_lbl = Text("Large error", font_size=13, color=ROSE_HEX).move_to(
+        soup_dot = Dot(soup_pt, radius=0.06, color=COLORS["ROSE_HEX"])
+        soup_lbl = Text("Soup", font_size=13, color=COLORS["ROSE_HEX"]).move_to(soup_pt + np.array([-0.04, -0.25, 0.0]))
+        soup_err = DashedLine(soup_pt, target_pt, dash_length=0.08, stroke_color=COLORS["ROSE_HEX"], stroke_width=1.9)
+        soup_err_lbl = Text("Large error", font_size=13, color=COLORS["ROSE_HEX"]).move_to(
             (soup_pt + target_pt) / 2 + np.array([-0.78, 0.08, 0.0])
         )
         soup_grp = VGroup(soup_arrow, soup_dot, soup_lbl, soup_err, soup_err_lbl)
@@ -784,11 +847,11 @@ class OSPMergingHero(Scene):
             base_pt - 0.14 * ray_step,
             base_pt + 1.86 * ray_step,
             dash_length=0.065,
-            stroke_color=AMBER_HEX,
+            stroke_color=COLORS["AMBER_HEX"],
             stroke_width=1.7,
             stroke_opacity=0.8,
         )
-        ray_lbl = MathTex(r"\text{1D ray }(\lambda)", font_size=15, color=GOLD_HEX).move_to(
+        ray_lbl = MathTex(r"\text{1D ray }(\lambda)", font_size=15, color=COLORS["GOLD_HEX"]).move_to(
             base_pt + 1.86 * ray_step + np.array([0.42, 0.08, 0.0])
         )
         ta_arrow = Arrow(
@@ -799,11 +862,13 @@ class OSPMergingHero(Scene):
             tip_length=0.17,
             max_tip_length_to_length_ratio=0.9,
             max_stroke_width_to_length_ratio=20.0,
-            color=GOLD_HEX,
+            color=COLORS["GOLD_HEX"],
         )
-        ta_dot = Dot(ta_pt, radius=0.065, color=GOLD_HEX)
-        ta_lbl = Text("Task Arith.", font_size=13, color=GOLD_HEX).move_to(ta_pt + np.array([0.10, -0.25, 0.0]))
-        ta_err = DashedLine(ta_pt, target_pt, dash_length=0.08, stroke_color=GOLD_HEX, stroke_width=1.9)
+        ta_dot = Dot(ta_pt, radius=0.065, color=COLORS["GOLD_HEX"])
+        ta_lbl = Text("Task Arith.", font_size=13, color=COLORS["GOLD_HEX"]).move_to(
+            ta_pt + np.array([0.10, -0.25, 0.0])
+        )
+        ta_err = DashedLine(ta_pt, target_pt, dash_length=0.08, stroke_color=COLORS["GOLD_HEX"], stroke_width=1.9)
         ta_grp = VGroup(ray_1d, ray_lbl, ta_arrow, ta_dot, ta_lbl, ta_err)
 
         # 3. OSP orthogonal projection
@@ -813,11 +878,11 @@ class OSPMergingHero(Scene):
             c11,
             c01,
             fill_opacity=0.0,
-            stroke_color=SKY_HEX,
+            stroke_color=COLORS["SKY_HEX"],
             stroke_width=2.1,
             stroke_opacity=0.75,
         )
-        proj_drop = DashedLine(target_pt, proj_pt, dash_length=0.07, stroke_color=CYAN_HEX, stroke_width=2.2)
+        proj_drop = DashedLine(target_pt, proj_pt, dash_length=0.07, stroke_color=COLORS["CYAN_HEX"], stroke_width=2.2)
 
         u_osp = (proj_pt - base_pt) / np.linalg.norm(proj_pt - base_pt)
         n_up = np.array([0.0, 1.0, 0.0])
@@ -827,7 +892,7 @@ class OSPMergingHero(Scene):
             proj_pt - ra * u_osp,
             proj_pt - ra * u_osp + ra * n_up,
             proj_pt + ra * n_up,
-            stroke_color=CYAN_HEX,
+            stroke_color=COLORS["CYAN_HEX"],
             stroke_width=1.5,
             fill_opacity=0.0,
         )
@@ -840,19 +905,19 @@ class OSPMergingHero(Scene):
             tip_length=0.19,
             max_tip_length_to_length_ratio=0.9,
             max_stroke_width_to_length_ratio=20.0,
-            color=EMERALD_HEX,
+            color=COLORS["EMERALD_HEX"],
         )
-        proj_dot = Dot(proj_pt, radius=0.07, color=EMERALD_HEX)
+        proj_dot = Dot(proj_pt, radius=0.07, color=COLORS["EMERALD_HEX"])
         osp_lbl = MathTex(
             r"\mathbf{f}_0 + \mathbf{A}d^\star",
             font_size=18,
-            color=GREEN_LIGHT_HEX,
+            color=COLORS["GREEN_LIGHT_HEX"],
         ).move_to(proj_pt + np.array([0.74, 0.06, 0.0]))
 
         mse_note = MathTex(
             r"\text{Linearised MSE: }\min_{d \in [0,1]} \|\mathbf{f}_0 + \mathbf{A}d - \mathbf{y}\|_2^2",
             font_size=17,
-            color=CYAN_HEX,
+            color=COLORS["CYAN_HEX"],
         ).move_to([-3.55, -3.32, 0])
 
         osp_grp = VGroup(plane_glow, proj_drop, right_angle, osp_arrow, proj_dot, osp_lbl, mse_note)
@@ -865,25 +930,25 @@ class OSPMergingHero(Scene):
         hdr = Text(
             "Mistral-7B · 8 Merged LoRA Experts",
             font_size=19,
-            color=TEXT_HEX,
+            color=COLORS["TEXT_HEX"],
             weight="BOLD",
         ).move_to([3.45, 3.15, 0])
 
         leg_soup = VGroup(
-            Line([0, -0.08, 0], [0, 0.08, 0], stroke_color=ROSE_HEX, stroke_width=2.6),
-            Text("Soup", font_size=12, color=ROSE_HEX),
+            Line([0, -0.08, 0], [0, 0.08, 0], stroke_color=COLORS["ROSE_HEX"], stroke_width=2.6),
+            Text("Soup", font_size=12, color=COLORS["ROSE_HEX"]),
         ).arrange(RIGHT, buff=0.07)
         leg_ta = VGroup(
-            Line([0, -0.08, 0], [0, 0.08, 0], stroke_color=GOLD_HEX, stroke_width=2.6),
-            Text("Task Arith.", font_size=12, color=GOLD_HEX),
+            Line([0, -0.08, 0], [0, 0.08, 0], stroke_color=COLORS["GOLD_HEX"], stroke_width=2.6),
+            Text("Task Arith.", font_size=12, color=COLORS["GOLD_HEX"]),
         ).arrange(RIGHT, buff=0.07)
         leg_osp = VGroup(
-            Dot(radius=0.055, color=EMERALD_HEX),
-            Text("OSP", font_size=12, color=GREEN_LIGHT_HEX, weight="BOLD"),
+            Dot(radius=0.055, color=COLORS["EMERALD_HEX"]),
+            Text("OSP", font_size=12, color=COLORS["GREEN_LIGHT_HEX"], weight="BOLD"),
         ).arrange(RIGHT, buff=0.07)
         leg_exp = VGroup(
-            Line([0, -0.08, 0], [0, 0.08, 0], stroke_color=EXPERT_TICK_HEX, stroke_width=2.6),
-            Text("Expert", font_size=12, color=EXPERT_TICK_HEX),
+            Line([0, -0.08, 0], [0, 0.08, 0], stroke_color=COLORS["EXPERT_TICK_HEX"], stroke_width=2.6),
+            Text("Expert", font_size=12, color=COLORS["EXPERT_TICK_HEX"]),
         ).arrange(RIGHT, buff=0.07)
         legend = VGroup(leg_soup, leg_ta, leg_osp, leg_exp).arrange(RIGHT, buff=0.28).move_to([3.45, 2.58, 0])
 
@@ -909,7 +974,7 @@ class OSPMergingHero(Scene):
         soup_ticks = VGroup()
         ta_ticks = VGroup()
 
-        sep = Line([0.28, -2.16, 0], [6.62, -2.16, 0], stroke_color=BORDER_HEX, stroke_width=1.2)
+        sep = Line([0.28, -2.16, 0], [6.62, -2.16, 0], stroke_color=COLORS["BORDER_HEX"], stroke_width=1.2)
         static_items.add(sep)
 
         for idx, (name, exp_acc, y_pos) in enumerate(rows_meta):
@@ -917,7 +982,7 @@ class OSPMergingHero(Scene):
             lbl = Text(
                 name,
                 font_size=14 if not is_avg else 16,
-                color=TEXT_HEX if is_avg else MUTED_HEX,
+                color=COLORS["TEXT_HEX"] if is_avg else COLORS["MUTED_HEX"],
                 weight="BOLD" if is_avg else "NORMAL",
             )
             lbl.move_to([1.54 - lbl.width / 2, y_pos, 0])
@@ -926,20 +991,20 @@ class OSPMergingHero(Scene):
                 corner_radius=0.055,
                 width=bar_full_w,
                 height=0.24 if not is_avg else 0.33,
-                fill_color=TRACK_HEX,
+                fill_color=COLORS["TRACK_HEX"],
                 fill_opacity=0.95,
                 stroke_width=0.0,
             ).move_to([bar_x0 + bar_full_w / 2, y_pos, 0])
 
             tick_h = 0.155 if not is_avg else 0.205
             exp_x = bar_x0 + (exp_acc / 100.0) * bar_full_w
-            exp_ticks.add(self._make_tick(exp_x, y_pos, tick_h, EXPERT_TICK_HEX, 2.5))
+            exp_ticks.add(self._make_tick(exp_x, y_pos, tick_h, COLORS["EXPERT_TICK_HEX"], 2.5))
 
             sx = bar_x0 + (soup_vals[idx] / 100.0) * bar_full_w
-            soup_ticks.add(self._make_tick(sx, y_pos, tick_h - 0.015, ROSE_HEX, 2.4))
+            soup_ticks.add(self._make_tick(sx, y_pos, tick_h - 0.015, COLORS["ROSE_HEX"], 2.4))
 
             tx = bar_x0 + (ta_vals[idx] / 100.0) * bar_full_w
-            ta_ticks.add(self._make_tick(tx, y_pos, tick_h - 0.015, GOLD_HEX, 2.4))
+            ta_ticks.add(self._make_tick(tx, y_pos, tick_h - 0.015, COLORS["GOLD_HEX"], 2.4))
 
             static_items.add(lbl, track)
             trackers.append(ValueTracker(1.0))
@@ -955,10 +1020,10 @@ class OSPMergingHero(Scene):
         y_positions = [1.92, 1.40, 0.88, 0.36, -0.16, -0.68, -1.20, -1.72, -2.62]
         bar_x0 = 1.72
         bar_full_w = 4.05
-        soup_col = ManimColor(ROSE_HEX)
-        ta_col = ManimColor(GOLD_HEX)
-        osp_col = ManimColor(EMERALD_HEX)
-        osp_avg_col = ManimColor(CYAN_HEX)
+        soup_col = ManimColor(COLORS["ROSE_HEX"])
+        ta_col = ManimColor(COLORS["GOLD_HEX"])
+        osp_col = ManimColor(COLORS["EMERALD_HEX"])
+        osp_avg_col = ManimColor(COLORS["CYAN_HEX"])
 
         text_cache: dict[tuple[str, str, bool], Text] = {}
 
@@ -1001,10 +1066,10 @@ class OSPMergingHero(Scene):
         return always_redraw(render_all)
 
 
-def render_assets(out_dir: Path) -> None:
+def render_assets(out_dir: Path, theme: str, media_dir: Path) -> None:
     """Render MP4 + smooth, low-RAM 20fps (exact 5cs) GitHub README GIF."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    media_dir = Path("/tmp/osp_manim_media")
+    set_theme(theme)
 
     config.media_dir = str(media_dir)
     config.pixel_width = 1600
@@ -1016,13 +1081,15 @@ def render_assets(out_dir: Path) -> None:
     scene.render()
 
     mp4_src = Path(scene.renderer.file_writer.movie_file_path)
-    mp4_dst = out_dir / "osp_merging.mp4"
-    gif_dst = out_dir / "osp_merging.gif"
+    # Preserve the existing dark asset URLs.
+    stem = "osp_merging" if theme == "dark" else "osp_merging_light"
+    mp4_dst = out_dir / f"{stem}.mp4"
+    gif_dst = out_dir / f"{stem}.gif"
     shutil.copy2(mp4_src, mp4_dst)
 
     # Smooth GitHub GIF at 864x486 (16:9 matching GitHub's 830px README width) @ native 20fps (5cs):
     # Collapse static wait() frames (mpdecimate) so every motion frame keeps an exact 50ms step
-    # while total decoded browser ImageDecodeCache RAM drops >70% (~2.8 MB file).
+    # while reducing the number of decoded frames held by the browser.
     palette = media_dir / "palette.png"
     subprocess.run(
         [
@@ -1065,4 +1132,10 @@ def render_assets(out_dir: Path) -> None:
 
 if __name__ == "__main__":
     repo_docs = Path(__file__).resolve().parent
-    render_assets(repo_docs)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--theme", choices=("both", "light", "dark"), default="both")
+    args = parser.parse_args()
+    themes = ("dark", "light") if args.theme == "both" else (args.theme,)
+    with tempfile.TemporaryDirectory(prefix="osp_manim_") as work_dir:
+        for theme in themes:
+            render_assets(repo_docs, theme, Path(work_dir) / theme)
