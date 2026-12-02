@@ -544,6 +544,25 @@ class OSPMergingHero(Scene):
     # ----------------------------------------------------------------------
     # Builders
     # ----------------------------------------------------------------------
+    def _make_tick(self, x: float, y: float, half_h: float, hex_col: str, width: float) -> VGroup:
+        """Crisp vertical reference tick with subtle dark halo so it stays sharp at GIF resolution."""
+        halo = Line(
+            [x, y - half_h, 0],
+            [x, y + half_h, 0],
+            stroke_color=BG_HEX,
+            stroke_width=width + 2.2,
+            stroke_opacity=0.85,
+        )
+        fg = Line(
+            [x, y - half_h, 0],
+            [x, y + half_h, 0],
+            stroke_color=hex_col,
+            stroke_width=width,
+        )
+        grp = VGroup(halo, fg)
+        grp.set_z_index(5)
+        return grp
+
     def _make_eq_pill(self, tex_str: str, text_hex: str, border_hex: str) -> VGroup:
         tex = MathTex(tex_str, font_size=21, color=text_hex).move_to([-3.55, 3.06, 0])
         bg = surrounding_frame(
@@ -914,34 +933,13 @@ class OSPMergingHero(Scene):
 
             tick_h = 0.155 if not is_avg else 0.205
             exp_x = bar_x0 + (exp_acc / 100.0) * bar_full_w
-            exp_ticks.add(
-                Line(
-                    [exp_x, y_pos - tick_h, 0],
-                    [exp_x, y_pos + tick_h, 0],
-                    stroke_color=EXPERT_TICK_HEX,
-                    stroke_width=2.2,
-                )
-            )
+            exp_ticks.add(self._make_tick(exp_x, y_pos, tick_h, EXPERT_TICK_HEX, 2.5))
 
             sx = bar_x0 + (soup_vals[idx] / 100.0) * bar_full_w
-            soup_ticks.add(
-                Line(
-                    [sx, y_pos - (tick_h - 0.02), 0],
-                    [sx, y_pos + (tick_h - 0.02), 0],
-                    stroke_color=ROSE_HEX,
-                    stroke_width=2.0,
-                )
-            )
+            soup_ticks.add(self._make_tick(sx, y_pos, tick_h - 0.015, ROSE_HEX, 2.4))
 
             tx = bar_x0 + (ta_vals[idx] / 100.0) * bar_full_w
-            ta_ticks.add(
-                Line(
-                    [tx, y_pos - (tick_h - 0.02), 0],
-                    [tx, y_pos + (tick_h - 0.02), 0],
-                    stroke_color=GOLD_HEX,
-                    stroke_width=2.0,
-                )
-            )
+            ta_ticks.add(self._make_tick(tx, y_pos, tick_h - 0.015, GOLD_HEX, 2.4))
 
             static_items.add(lbl, track)
             trackers.append(ValueTracker(1.0))
@@ -961,6 +959,8 @@ class OSPMergingHero(Scene):
         ta_col = ManimColor(GOLD_HEX)
         osp_col = ManimColor(EMERALD_HEX)
         osp_avg_col = ManimColor(CYAN_HEX)
+
+        text_cache: dict[tuple[str, str, bool], Text] = {}
 
         def render_all() -> VGroup:
             grp = VGroup()
@@ -985,12 +985,15 @@ class OSPMergingHero(Scene):
                 ).move_to([bar_x0 + w / 2, y_pos, 0])
 
                 pct_str = f"{val:.1f}%" if is_avg else f"{val:.0f}%"
-                pct = Text(
-                    pct_str,
-                    font_size=13 if not is_avg else 15,
-                    color=col,
-                    weight="BOLD" if is_avg else "MEDIUM",
-                )
+                key = (pct_str, col.to_hex(), is_avg)
+                if key not in text_cache:
+                    text_cache[key] = Text(
+                        pct_str,
+                        font_size=13 if not is_avg else 15,
+                        color=col,
+                        weight="BOLD" if is_avg else "MEDIUM",
+                    )
+                pct = text_cache[key].copy()
                 pct.move_to([5.92 + pct.width / 2, y_pos, 0])
                 grp.add(bar, pct)
             return grp
@@ -999,14 +1002,14 @@ class OSPMergingHero(Scene):
 
 
 def render_assets(out_dir: Path) -> None:
-    """Render MP4 via Manim and convert to a crisp palette-optimised GIF via FFmpeg."""
+    """Render MP4 + smooth, low-RAM 20fps (exact 5cs) GitHub README GIF."""
     out_dir.mkdir(parents=True, exist_ok=True)
     media_dir = Path("/tmp/osp_manim_media")
 
     config.media_dir = str(media_dir)
     config.pixel_width = 1600
     config.pixel_height = 900
-    config.frame_rate = 30
+    config.frame_rate = 20  # 100 / 20 = exact 5 centiseconds per GIF frame (zero clock jitter)
     config.verbosity = "WARNING"
 
     scene = OSPMergingHero()
@@ -1017,6 +1020,9 @@ def render_assets(out_dir: Path) -> None:
     gif_dst = out_dir / "osp_merging.gif"
     shutil.copy2(mp4_src, mp4_dst)
 
+    # Smooth GitHub GIF at 864x486 (16:9 matching GitHub's 830px README width) @ native 20fps (5cs):
+    # Collapse static wait() frames (mpdecimate) so every motion frame keeps an exact 50ms step
+    # while total decoded browser ImageDecodeCache RAM drops >70% (~2.8 MB file).
     palette = media_dir / "palette.png"
     subprocess.run(
         [
@@ -1025,7 +1031,7 @@ def render_assets(out_dir: Path) -> None:
             "-i",
             str(mp4_dst),
             "-vf",
-            "fps=18,scale=1120:-1:flags=lanczos,palettegen=stats_mode=full:max_colors=256",
+            "scale=864:486:flags=lanczos,palettegen=stats_mode=full:max_colors=256",
             "-frames:v",
             "1",
             "-update",
@@ -1043,7 +1049,10 @@ def render_assets(out_dir: Path) -> None:
             "-i",
             str(palette),
             "-lavfi",
-            "fps=18,scale=1120:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=none:diff_mode=rectangle",
+            "scale=864:486:flags=lanczos,mpdecimate=max=0:hi=32:lo=32:frac=1[x];"
+            "[x][1:v]paletteuse=dither=none:diff_mode=rectangle",
+            "-fps_mode",
+            "vfr",
             "-loop",
             "0",
             str(gif_dst),
