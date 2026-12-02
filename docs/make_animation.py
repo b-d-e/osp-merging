@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["manim>=0.19", "numpy"]
+# dependencies = ["manim>=0.19", "numpy", "pillow"]
 # ///
 """Generate light and dark OSP Merging animations (MP4 + palette-optimised GIF).
 
@@ -52,11 +52,12 @@ from manim import (
     rate_functions,
 )
 from manim.utils.color import ManimColor
+from PIL import Image, ImageColor
 
 # Theme palettes include every surface, matrix cell and accent.
 PALETTES = {
     "dark": {
-        "BG_HEX": "#0B1120",
+        "BG_HEX": "#0E1116",
         "SURFACE_HEX": "#131C31",
         "TRACK_HEX": "#1E293B",
         "BORDER_HEX": "#283548",
@@ -1066,6 +1067,37 @@ class OSPMergingHero(Scene):
         return always_redraw(render_all)
 
 
+def pin_gif_background(path: Path, color: str) -> None:
+    """Correct H.264 colour drift in GIF colour tables without re-encoding frames."""
+    with Image.open(path) as gif:
+        encoded = bytes(gif.convert("RGB").getpixel((0, 0)))
+    desired = bytes(ImageColor.getrgb(color))
+    data = bytearray(path.read_bytes())
+
+    def recolor_table(offset: int, packed: int) -> int:
+        if packed & 0x80:
+            end = offset + 3 * (2 ** ((packed & 7) + 1))
+            for index in range(offset, end, 3):
+                if data[index : index + 3] == encoded:
+                    data[index : index + 3] = desired
+            return end
+        return offset
+
+    offset = recolor_table(13, data[10])  # Global colour table after logical screen descriptor.
+    while data[offset] != 0x3B:  # GIF trailer.
+        marker = data[offset]
+        if marker == 0x21:  # Extension introducer and label, followed by data sub-blocks.
+            offset += 2
+        elif marker == 0x2C:  # Image descriptor, optional local colour table, LZW code size.
+            offset = recolor_table(offset + 10, data[offset + 9]) + 1
+        else:
+            raise ValueError(f"Unexpected GIF block marker: {marker:#x}")
+        while data[offset]:
+            offset += data[offset] + 1
+        offset += 1
+    path.write_bytes(data)
+
+
 def render_assets(out_dir: Path, theme: str, media_dir: Path) -> None:
     """Render MP4 + smooth, low-RAM 20fps (exact 5cs) GitHub README GIF."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1126,6 +1158,7 @@ def render_assets(out_dir: Path, theme: str, media_dir: Path) -> None:
         ],
         check=True,
     )
+    pin_gif_background(gif_dst, COLORS["BG_HEX"])
     print(f"Wrote {mp4_dst} ({mp4_dst.stat().st_size / 1e6:.2f} MB)")
     print(f"Wrote {gif_dst} ({gif_dst.stat().st_size / 1e6:.2f} MB)")
 
