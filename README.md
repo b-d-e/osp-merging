@@ -1,12 +1,12 @@
-# OSP Merging
+# Output Space Projection Merging
 
-Reference implementation of OSP from [*Model Merging by Output Space Projection* (Evans, Etheridge, Roberts, Tanner; 2026)](https://arxiv.org/pdf/2605.29101).
+Reference implementation of OSP Merging from [*Model Merging by Output Space Projection* (Evans, Etheridge, Roberts, Tanner; 2026)](https://arxiv.org/pdf/2605.29101).
 
 <p align="center">
   <img src="docs/osp_merging.gif" alt="Output-Space Projection (OSP) model merging overview" width="100%">
 </p>
 
-OSP merges $K$ experts fine-tuned from one pretrained model. At each merge site (a linear map $W_\ell$) the merged
+<!-- OSP merges $K$ experts fine-tuned from one pretrained model. At each merge site (a linear map $W_\ell$) the merged
 update is a per-row mixture of the experts' updates $\delta_\ell^{(k)} = W_\ell^{(k)} - W_\ell$,
 
 $$\delta_\ell(d) = \sum_{k=1}^{K} \mathrm{diag}(d_{\ell,k})\,\delta_\ell^{(k)}, \qquad d \in [0,1]^{K \sum_\ell p_\ell},$$
@@ -18,7 +18,7 @@ $$\min_{d \in [0,1]} \; \frac1K \sum_{k=1}^{K} \frac{1}{|\mathcal K_k|} \sum_{j 
 \ell\big(f(x_j;\theta_0 + \delta(d)),\; f(x_j;\theta_k)\big), \qquad \ell \in \{\mathrm{KL}(\text{expert}\,\|\,\text{merged}),\ \lVert\cdot\rVert_2^2\}.$$
 
 The forward is either **exact** or **linearised** about the base, $f(x;\theta_0) + A(x)\,d$ with
-$A(x) = \partial f / \partial d\,|_{d=0}$ computed exactly by forward-mode AD. Calibration needs inputs only.
+$A(x) = \partial f / \partial d\,|_{d=0}$ computed exactly by forward-mode AD. Calibration needs inputs only. -->
 
 ## Install
 
