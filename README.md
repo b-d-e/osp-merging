@@ -4,10 +4,10 @@ Reference implementation of OSP Merging from [*Model Merging by Output Space Pro
 
 <p align="center">
   <a href="docs/osp_merging.gif#gh-dark-mode-only">
-    <img src="docs/osp_merging.gif#gh-dark-mode-only" alt="Output-Space Projection (OSP) model merging overview" width="100%">
+    <img src="docs/osp_merging.gif#gh-dark-mode-only" alt="Output-Space Projection (OSP) model merging overview" width="864" height="486">
   </a>
   <a href="docs/osp_merging_light.gif#gh-light-mode-only">
-    <img src="docs/osp_merging_light.gif#gh-light-mode-only" alt="Output-Space Projection (OSP) model merging overview" width="100%">
+    <img src="docs/osp_merging_light.gif#gh-light-mode-only" alt="Output-Space Projection (OSP) model merging overview" width="864" height="486">
   </a>
 </p>
 
