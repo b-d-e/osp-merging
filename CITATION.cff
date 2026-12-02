@@ -5,17 +5,25 @@ license: MIT
 repository-code: "https://github.com/b-d-e/osp-merging"
 authors:
   - family-names: Evans
+    given-names: Bethan
   - family-names: Etheridge
+    given-names: Benjamin
   - family-names: Roberts
+    given-names: Stephen
   - family-names: Tanner
+    given-names: Jared
 preferred-citation:
   type: article
   title: "Model Merging by Output Space Projection"
   authors:
     - family-names: Evans
+      given-names: Bethan
     - family-names: Etheridge
+      given-names: Benjamin
     - family-names: Roberts
+      given-names: Stephen
     - family-names: Tanner
+      given-names: Jared
   journal: "arXiv preprint arXiv:2605.29101"
   url: "https://arxiv.org/abs/2605.29101"
   year: 2026
